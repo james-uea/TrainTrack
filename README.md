@@ -27,6 +27,15 @@ flowchart LR
     FR -- "api.py" --> MAP
 ```
 
+## How the data stays correct
+
+- **Raw first.** Every Push Port message is written to `darwin_events` in the same transaction that applies it to the journey and stop tables. A message the code can't apply is still written there on its own, so it isn't lost and doesn't stop the consumer.
+- **At least once, safely.** Kafka's automatic offset store is off (`enable.auto.offset.store: False`), and an offset is stored only after its message is committed. A crash means a message is read again, never skipped, and the writes are upserts, so applying it twice leaves the same rows.
+- **Two writers.** The daily timetable load and the consumer can touch the same journeys. Each message is one transaction, retried on a deadlock or serialisation failure, and journeys are locked before their stops in the same order everywhere.
+- **Cheap expiry.** The event log has one partition per UK day. After 14 days a day is archived to gzipped JSON lines and its partition dropped, which is a table drop rather than a large delete.
+- **Measured, not assumed.** `accuracy.py` replays a recorded day and reports how far the map was from where each train really was, by hour, operator and segment. Comparing Darwin with Realtime Trains for 10 trains showed Darwin cuts actual times down to the minute (21 s early on average), so the check allows for it.
+- **Labelled history.** Replay frames recorded live are kept apart from frames computed later, which are marked `computed`, because later forecasts can leak into them.
+
 ## Requirements
 
 - A [RailData](https://raildata.org.uk/) account subscribed to (both currently free):
